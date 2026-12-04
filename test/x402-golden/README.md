@@ -17,7 +17,7 @@ only when the difference it produces is the intended one.
 
 ## Coverage
 
-6 fixtures: the three paid paths of the x402 matcher (`attestation`, `catalog`, `seal`), each
+8 fixtures: the four paid paths of the x402 matcher (`attestation`, `catalog`, `seal`, `stock-dividends`), each
 in the two `accept` flavors (`json` and `html`). The free endpoints answer 200 and are not
 part of the challenge contract.
 

@@ -15,7 +15,7 @@
 // No query parameters here. The challenge echoes the full URL in `resource.url`: asking the origin with a query string
 // and the edge without it compares two different questions, and the difference is exactly the
 // length of the query.
-const PATHS = ["attestation", "catalog", "seal"];
+const PATHS = ["attestation", "catalog", "seal", "stock-dividends"];
 const METHODS = ["GET", "POST", "PUT", "DELETE", "OPTIONS"];
 
 let mismatches = 0, total = 0;
