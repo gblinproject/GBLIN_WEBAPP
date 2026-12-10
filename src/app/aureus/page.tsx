@@ -83,7 +83,20 @@ type Stats = {
   benchmark?: Benchmark | null;
   gate?: Gate | null;
   account?: Account | null;
+  network?: 'testnet' | 'mainnet';
+  risk?: Risk;
+  tracking?: Tracking;
 };
+type Risk = {
+  mid: number; liquidation_price: number | null; liquidation_distance_pct: number | null;
+  stop_price: number | null; stop_distance_pct: number | null; margin_used_usd: number;
+  floor_usd: number; floor_distance_pct: number | null;
+};
+type Tracking = {
+  since: number; live_return_pct: number; paper_return_pct: number | null; gap_pct: number | null;
+  slippage_usd: number; fees_usd: number; funding_usd: number; orders: number;
+};
+type LiveState = { authorized: boolean; stats: Stats | null };
 type Benchmark = {
   since: number;
   days: number;
@@ -168,6 +181,18 @@ type Experiments = {
 
 // Main production account: shown and expanded by default.
 const SHOW_PREVIOUS_ACCOUNT = true;
+
+async function getLive(): Promise<LiveState | null> {
+  try {
+    const r = await fetch('/api/aureus/live', { cache: 'no-store', signal: AbortSignal.timeout(10000) });
+    if (r.status === 401) return { authorized: false, stats: null };
+    if (!r.ok) return { authorized: true, stats: null };
+    const j = await r.json();
+    return { authorized: true, stats: j?.stats || null };
+  } catch {
+    return null;
+  }
+}
 
 async function getStats(): Promise<Stats | null> {
   try {
@@ -288,7 +313,10 @@ export default function AureusPage() {
 
 function AureusContent() {
   const { t } = useT();
-  const [s, setStats] = useState<Stats | null>(null);
+  const [paper, setStats] = useState<Stats | null>(null);
+  const [live, setLive] = useState<LiveState | null>(null);
+  const [view, setView] = useState<'paper' | 'live'>('paper');
+  const s = view === 'live' ? live?.stats ?? null : paper;
   // Default '7d': with 'today' the section renders empty whenever no position has been
   // closed during the current day, which reads as a broken page rather than as no data.
   const [filter, setFilter] = useState<'today' | '7d' | '30d' | 'all'>('7d');
@@ -304,9 +332,10 @@ function AureusContent() {
       if (inFlight) return;
       inFlight = true;
       try {
-        const data = await getStats();
+        const [data, liveData] = await Promise.all([getStats(), getLive()]);
         if (!active) return;
         if (data) setStats(data);
+        if (liveData) setLive(liveData);
         setFetchFailed(data === null);
         setLoading(false);
         setNow(Date.now() / 1000);
@@ -389,14 +418,51 @@ function AureusContent() {
           </span>
         )}
       </div>
-      <p className="text-gray-400 mb-10 leading-relaxed">{t('aureus.description')}</p>
+      <p className="text-gray-400 mb-6 leading-relaxed">{t('aureus.description')}</p>
+
+      <div className="mb-10 flex flex-wrap items-center gap-3">
+        <div role="tablist" aria-label={t('aureus.viewSwitch')} className="inline-flex rounded-lg border border-gray-800 p-1">
+          {(['paper', 'live'] as const).map((v) => (
+            <button
+              key={v}
+              role="tab"
+              aria-selected={view === v}
+              onClick={() => setView(v)}
+              className={`rounded-md px-4 py-1.5 text-sm font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-500 ${view === v
+                ? 'bg-gray-800 text-white'
+                : 'text-gray-400 hover:text-gray-200'}`}
+            >
+              {v === 'paper' ? t('aureus.viewPaper') : t('aureus.viewLive')}
+            </button>
+          ))}
+        </div>
+        {view === 'live' && live?.stats?.network && (
+          <span className={`text-xs px-2 py-1 rounded border ${live.stats.network === 'mainnet'
+            ? 'bg-emerald-900/40 text-emerald-400 border-emerald-800'
+            : 'bg-sky-900/40 text-sky-300 border-sky-800'}`}>
+            {live.stats.network === 'mainnet' ? t('aureus.networkMainnet') : t('aureus.networkTestnet')}
+          </span>
+        )}
+        {view === 'live' && live?.stats && (
+          <span className="text-xs text-gray-500">{t('aureus.liveUpdated')} {new Date(live.stats.updated * 1000).toLocaleString()}</span>
+        )}
+      </div>
+
+      {view === 'live' && live && !live.authorized && (
+        <div className="mb-10 rounded-xl border border-gray-800 p-8 text-center text-gray-400">
+          <p className="mb-4">{t('aureus.liveLocked')}</p>
+          <a href="/aureus/login" className="inline-block rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-300">
+            {t('aureus.liveSignIn')}
+          </a>
+        </div>
+      )}
 
       {loading && (
         <div className="border border-gray-800 rounded-lg p-8 text-gray-400 text-center">
           {t('aureus.loading')}
         </div>
       )}
-      {!s && !loading && (
+      {!s && !loading && !(view === 'live' && live && !live.authorized) && (
         <div className="border border-gray-800 rounded-lg p-8 text-gray-400 text-center">
           {t('aureus.noData')}
         </div>
@@ -406,9 +472,9 @@ function AureusContent() {
           {SHOW_PREVIOUS_ACCOUNT && (
           <details open className="mb-10 rounded-xl border border-gray-800 p-5">
             <summary className="cursor-pointer text-lg font-semibold text-gray-300">
-              {t('aureus.previousAccount')}
+              {view === 'live' ? t('aureus.liveAccount') : t('aureus.previousAccount')}
             </summary>
-            <p className="mt-2 mb-6 text-sm text-gray-500">{t('aureus.previousAccountNote')}</p>
+            <p className="mt-2 mb-6 text-sm text-gray-500">{view === 'live' ? t('aureus.liveAccountNote') : t('aureus.previousAccountNote')}</p>
           {s.halted && (
             <div className="mb-6 flex items-center gap-3 bg-red-950/60 border border-red-700 rounded-xl px-5 py-4">
               <span className="text-red-400 text-xl">&#9888;</span>
@@ -644,6 +710,9 @@ function AureusContent() {
             </section>
           )}
 
+          <TraderPanel stats={s} />
+          {s.risk && <RiskPanel risk={s.risk} positions={s.open_positions} />}
+          {s.tracking && <TrackingPanel tracking={s.tracking} />}
           {s.account && <AccountDetail account={s.account} />}
 
           {hallOfFame.length > 0 && (
@@ -800,7 +869,7 @@ function AureusContent() {
           </section>
           </details>
           )}
-          {s.esperimenti?.daytrade_v18 && (
+          {view === 'paper' && s.esperimenti?.daytrade_v18 && (
           <details className="mb-10 rounded-xl border border-gray-800 p-5">
             <summary className="cursor-pointer text-lg font-semibold text-gray-300">
               {t('aureus.intradayHeading')}
@@ -1209,5 +1278,140 @@ function Stat({ label, value, tone, hint }: { label: string; value: string; tone
       <p className={`text-xl font-semibold tabular-nums ${color}`}>{value}</p>
       {hint && <p className="mt-1 text-[10px] leading-tight text-gray-500">{hint}</p>}
     </div>
+  );
+}
+
+// Trader metrics from the daily closes and the closed trades; the same rules for both accounts.
+function traderMetrics(stats: Stats) {
+  const days = [...(stats.account?.days ?? [])].sort((a, b) => a.day - b.day);
+  const r = days.map((d) => d.return_pct);
+  const n = r.length;
+  const mean = n ? r.reduce((a, b) => a + b, 0) / n : 0;
+  const sd = n > 1 ? Math.sqrt(r.reduce((a, b) => a + (b - mean) ** 2, 0) / (n - 1)) : 0;
+  const down = n ? Math.sqrt(r.reduce((a, b) => a + Math.min(b, 0) ** 2, 0) / n) : 0;
+  let peak = stats.account?.start_capital_usd ?? stats.capital_usd;
+  let maxDd = 0;
+  for (const d of days) {
+    peak = Math.max(peak, d.equity_usd);
+    if (peak > 0) maxDd = Math.max(maxDd, 1 - d.equity_usd / peak);
+  }
+  const months = new Map<string, number>();
+  for (const d of days) {
+    const key = new Date(d.day * 1000).toISOString().slice(0, 7);
+    months.set(key, (months.get(key) ?? 1) * (1 + d.return_pct));
+  }
+  const monthly = [...months.values()].map((g) => g - 1);
+  const trades = stats.all_trades ?? [];
+  const wins = trades.filter((t) => t.pnl_usd > 0).map((t) => t.pnl_usd);
+  const losses = trades.filter((t) => t.pnl_usd <= 0).map((t) => t.pnl_usd);
+  const lossSum = losses.reduce((a, b) => a + b, 0);
+  const avgWin = wins.length ? wins.reduce((a, b) => a + b, 0) / wins.length : null;
+  const avgLoss = losses.length ? lossSum / losses.length : null;
+  const annual = n ? (1 + mean) ** 365 - 1 : null;
+  return {
+    sampleDays: n,
+    sharpe: sd > 0 ? (mean / sd) * Math.sqrt(365) : null,
+    sortino: down > 0 ? (mean / down) * Math.sqrt(365) : null,
+    volatility: n > 1 ? sd * Math.sqrt(365) : null,
+    maxDrawdown: n ? maxDd : null,
+    calmar: annual !== null && maxDd > 0 && n >= 30 ? annual / maxDd : null,
+    profitFactor: lossSum < 0 ? wins.reduce((a, b) => a + b, 0) / -lossSum : null,
+    winRate: trades.length ? wins.length / trades.length : null,
+    expectancy: trades.length ? trades.reduce((a, t) => a + t.pnl_usd, 0) / trades.length : null,
+    payoff: avgWin !== null && avgLoss !== null && avgLoss < 0 ? avgWin / -avgLoss : null,
+    months: monthly.length,
+    positiveMonths: monthly.filter((m) => m > 0).length,
+  };
+}
+
+function plainPct(n: number | null | undefined, decimals = 1) {
+  return n == null || !Number.isFinite(n) ? '—' : `${(n * 100).toFixed(decimals)}%`;
+}
+
+function plainUsd(n: number | null | undefined) {
+  return n == null || !Number.isFinite(n) ? '—' : `$${n.toFixed(2)}`;
+}
+
+function ratio(n: number | null, digits = 2) {
+  return n === null || !Number.isFinite(n) ? '—' : n.toFixed(digits);
+}
+
+function TraderPanel({ stats }: { stats: Stats }) {
+  const { t } = useT();
+  const m = traderMetrics(stats);
+  return (
+    <section className="mb-10">
+      <p className="text-xs uppercase tracking-wider text-gray-500 mb-1">{t('aureus.traderHeading')}</p>
+      <p className="text-[11px] text-gray-600 mb-3">
+        {t('aureus.traderNote')} {m.sampleDays} {t('aureus.traderDays')}
+        {m.sampleDays < 30 && <span className="text-amber-500"> · {t('aureus.traderSmallSample')}</span>}
+      </p>
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-4 lg:grid-cols-6">
+        <Stat label={t('aureus.mSharpe')} value={ratio(m.sharpe)} hint={t('aureus.mAnnualised')} />
+        <Stat label={t('aureus.mSortino')} value={ratio(m.sortino)} hint={t('aureus.mAnnualised')} />
+        <Stat label={t('aureus.mCalmar')} value={ratio(m.calmar)} />
+        <Stat label={t('aureus.mVolatility')} value={plainPct(m.volatility)} hint={t('aureus.mAnnualised')} />
+        <Stat label={t('aureus.mMaxDd')} value={plainPct(m.maxDrawdown)} tone={m.maxDrawdown ? 'neg' : undefined} />
+        <Stat label={t('aureus.mCurrentDd')} value={plainPct(stats.drawdown_from_peak_pct)}
+          tone={(stats.drawdown_from_peak_pct ?? 0) > 0 ? 'neg' : undefined} />
+        <Stat label={t('aureus.mProfitFactor')} value={ratio(m.profitFactor)} />
+        <Stat label={t('aureus.mWinRate')} value={plainPct(m.winRate, 0)} />
+        <Stat label={t('aureus.mExpectancy')} value={m.expectancy === null ? '—' : signedUsd(m.expectancy)}
+          tone={m.expectancy === null ? undefined : m.expectancy >= 0 ? 'pos' : 'neg'} hint={t('aureus.mPerTrade')} />
+        <Stat label={t('aureus.mPayoff')} value={ratio(m.payoff)} />
+        <Stat label={t('aureus.mMonths')} value={m.months ? `${m.positiveMonths}/${m.months}` : '—'} />
+        <Stat label={t('aureus.mExposure')} value={stats.exposure?.gross_x != null ? `${stats.exposure.gross_x.toFixed(2)}x` : '—'}
+          hint={stats.exposure ? plainUsd(stats.exposure.gross_usd) : undefined} />
+      </div>
+    </section>
+  );
+}
+
+function RiskPanel({ risk, positions }: { risk: Risk; positions: OpenPosition[] }) {
+  const { t } = useT();
+  const near = (d: number | null, limit: number) => (d !== null && d < limit ? 'neg' : undefined);
+  const p = positions[0];
+  return (
+    <section className="mb-10">
+      <p className="text-xs uppercase tracking-wider text-gray-500 mb-3">{t('aureus.riskHeading')}</p>
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+        <Stat label={t('aureus.rPosition')} value={p ? `${p.direction} ${plainUsd(p.size_usd)}` : t('aureus.rFlat')}
+          hint={p ? `${t('aureus.rEntry')} ${p.entry_price} · ${t('aureus.rMid')} ${risk.mid}` : undefined} />
+        <Stat label={t('aureus.rLiquidation')} value={risk.liquidation_price ? risk.liquidation_price.toFixed(1) : '—'}
+          hint={risk.liquidation_distance_pct !== null ? `${plainPct(risk.liquidation_distance_pct)} ${t('aureus.rFromMid')}` : undefined}
+          tone={near(risk.liquidation_distance_pct, 0.3)} />
+        <Stat label={t('aureus.rStop')} value={risk.stop_price ? risk.stop_price.toFixed(1) : '—'}
+          hint={risk.stop_distance_pct !== null ? `${plainPct(risk.stop_distance_pct)} ${t('aureus.rFromMid')}` : undefined} />
+        <Stat label={t('aureus.rFloor')} value={plainUsd(risk.floor_usd)}
+          hint={risk.floor_distance_pct !== null ? `${plainPct(risk.floor_distance_pct)} ${t('aureus.rBelowEquity')}` : undefined}
+          tone={near(risk.floor_distance_pct, 0.1)} />
+        <Stat label={t('aureus.rUnrealized')} value={p?.unrealized_pnl != null ? signedUsd(p.unrealized_pnl) : '—'}
+          tone={p?.unrealized_pnl == null ? undefined : p.unrealized_pnl >= 0 ? 'pos' : 'neg'} />
+        <Stat label={t('aureus.rLeverage')} value={p?.leverage != null ? `${p.leverage.toFixed(2)}x` : '—'} />
+        <Stat label={t('aureus.rMargin')} value={plainUsd(risk.margin_used_usd)} />
+      </div>
+    </section>
+  );
+}
+
+function TrackingPanel({ tracking }: { tracking: Tracking }) {
+  const { t } = useT();
+  return (
+    <section className="mb-10">
+      <p className="text-xs uppercase tracking-wider text-gray-500 mb-1">{t('aureus.trackHeading')}</p>
+      <p className="text-[11px] text-gray-600 mb-3">{t('aureus.trackNote')} {utcTime(tracking.since)}.</p>
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+        <Stat label={t('aureus.tLive')} value={fmtPct(tracking.live_return_pct)}
+          tone={tracking.live_return_pct >= 0 ? 'pos' : 'neg'} />
+        <Stat label={t('aureus.tPaper')} value={fmtPct(tracking.paper_return_pct)} />
+        <Stat label={t('aureus.tGap')} value={fmtPct(tracking.gap_pct)}
+          tone={tracking.gap_pct === null ? undefined : tracking.gap_pct >= 0 ? 'pos' : 'neg'} />
+        <Stat label={t('aureus.tSlippage')} value={signedUsd(-tracking.slippage_usd, 4)}
+          hint={`${tracking.orders} ${t('aureus.tOrders')}`} tone={tracking.slippage_usd > 0 ? 'neg' : undefined} />
+        <Stat label={t('aureus.tFees')} value={signedUsd(-tracking.fees_usd, 4)} tone={tracking.fees_usd > 0 ? 'neg' : undefined} />
+        <Stat label={t('aureus.tFunding')} value={signedUsd(-tracking.funding_usd, 4)}
+          tone={tracking.funding_usd > 0 ? 'neg' : tracking.funding_usd < 0 ? 'pos' : undefined} />
+      </div>
+    </section>
   );
 }
