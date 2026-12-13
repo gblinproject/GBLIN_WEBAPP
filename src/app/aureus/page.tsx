@@ -1371,6 +1371,8 @@ function RiskPanel({ risk, positions }: { risk: Risk; positions: OpenPosition[] 
   const { t } = useT();
   const near = (d: number | null, limit: number) => (d !== null && d < limit ? 'neg' : undefined);
   const p = positions[0];
+  // The part still open; unrealized_pnl also counts the parts of the position already closed.
+  const openPnl = p ? p.open_pnl_usd ?? p.unrealized_pnl : null;
   return (
     <section className="mb-10">
       <p className="text-xs uppercase tracking-wider text-gray-500 mb-3">{t('aureus.riskHeading')}</p>
@@ -1385,8 +1387,8 @@ function RiskPanel({ risk, positions }: { risk: Risk; positions: OpenPosition[] 
         <Stat label={t('aureus.rFloor')} value={plainUsd(risk.floor_usd)}
           hint={risk.floor_distance_pct !== null ? `${plainPct(risk.floor_distance_pct)} ${t('aureus.rBelowEquity')}` : undefined}
           tone={near(risk.floor_distance_pct, 0.1)} />
-        <Stat label={t('aureus.rUnrealized')} value={p?.unrealized_pnl != null ? signedUsd(p.unrealized_pnl) : '—'}
-          tone={p?.unrealized_pnl == null ? undefined : p.unrealized_pnl >= 0 ? 'pos' : 'neg'} />
+        <Stat label={t('aureus.rUnrealized')} value={openPnl != null ? signedUsd(openPnl) : '—'}
+          tone={openPnl == null ? undefined : openPnl >= 0 ? 'pos' : 'neg'} />
         <Stat label={t('aureus.rLeverage')} value={p?.leverage != null ? `${p.leverage.toFixed(2)}x` : '—'} />
         <Stat label={t('aureus.rMargin')} value={plainUsd(risk.margin_used_usd)} />
       </div>
